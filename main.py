@@ -1,10 +1,10 @@
-# main.py
+import asyncio
 import os
 import json
 import logging
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from solver.mcp_client import MCPClientManager
@@ -15,13 +15,16 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 # Global state
 mcp_manager: MCPClientManager | None = None
 solver: GeometrySolver | None = None
+_solve_lock = asyncio.Lock()
 
 SVGWRITER_PATH = os.environ.get(
     "SVGWRITER_MCP_PATH",
-    os.path.join(os.path.dirname(__file__), "..", "svgwriter-mcp"),
+    os.path.join(BASE_DIR, "..", "svgwriter-mcp"),
 )
 
 
@@ -49,7 +52,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Visual Math Solver", lifespan=lifespan)
 
 # Serve static files
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static")
 
 
 @app.get("/health")
@@ -62,12 +65,12 @@ async def health():
 
 @app.get("/", response_class=HTMLResponse)
 async def index():
-    with open("static/index.html") as f:
+    with open(os.path.join(BASE_DIR, "static", "index.html")) as f:
         return HTMLResponse(content=f.read())
 
 
 @app.get("/solve")
-async def solve(q: str):
+async def solve(q: str = Query(..., max_length=2000)):
     """SSE endpoint: streams step-by-step solution events."""
     if solver is None:
         async def error_stream():
@@ -75,8 +78,9 @@ async def solve(q: str):
         return StreamingResponse(error_stream(), media_type="text/event-stream")
 
     async def event_stream():
-        async for event in solver.solve(q):
-            yield f"data: {json.dumps(event)}\n\n"
+        async with _solve_lock:
+            async for event in solver.solve(q):
+                yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(
         event_stream(),

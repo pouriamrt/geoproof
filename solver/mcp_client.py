@@ -15,6 +15,7 @@ class MCPClientManager:
         self.svgwriter_session: ClientSession | None = None
         self._exit_stack = AsyncExitStack()
         self._tool_to_server: dict[str, str] = {}
+        self._cached_tools: list[dict] = []
 
     async def connect(
         self,
@@ -59,46 +60,37 @@ class MCPClientManager:
         await self.svgwriter_session.initialize()
         logger.info("SVG Writer MCP connected.")
 
-        # Build tool->server routing map
+        # Build tool→server routing map and cache tool definitions
         await self._build_tool_map()
 
     async def _build_tool_map(self):
-        """Map each tool name to its server for routing."""
+        """Map each tool name to its server and cache tool definitions."""
         self._tool_to_server.clear()
+        self._cached_tools.clear()
 
         if self.geogebra_session:
             result = await self.geogebra_session.list_tools()
             for tool in result.tools:
                 self._tool_to_server[tool.name] = "geogebra"
+                self._cached_tools.append({
+                    "name": tool.name,
+                    "description": tool.description or "",
+                    "input_schema": tool.inputSchema,
+                })
 
         if self.svgwriter_session:
             result = await self.svgwriter_session.list_tools()
             for tool in result.tools:
                 self._tool_to_server[tool.name] = "svgwriter"
-
-    async def list_all_tools(self) -> list[dict]:
-        """List tools from both servers in Anthropic API format."""
-        tools = []
-
-        if self.geogebra_session:
-            result = await self.geogebra_session.list_tools()
-            for tool in result.tools:
-                tools.append({
+                self._cached_tools.append({
                     "name": tool.name,
                     "description": tool.description or "",
                     "input_schema": tool.inputSchema,
                 })
 
-        if self.svgwriter_session:
-            result = await self.svgwriter_session.list_tools()
-            for tool in result.tools:
-                tools.append({
-                    "name": tool.name,
-                    "description": tool.description or "",
-                    "input_schema": tool.inputSchema,
-                })
-
-        return tools
+    def get_cached_tools(self) -> list[dict]:
+        """Return cached tool definitions in Anthropic API format."""
+        return self._cached_tools
 
     async def call_tool(self, tool_name: str, arguments: dict) -> str:
         """Route a tool call to the correct MCP server and return the text result."""
@@ -111,7 +103,11 @@ class MCPClientManager:
             else self.svgwriter_session
         )
 
-        result = await session.call_tool(tool_name, arguments)
+        try:
+            result = await session.call_tool(tool_name, arguments)
+        except Exception as e:
+            logger.warning(f"Tool call failed: {tool_name}: {e}")
+            return f"Error calling {tool_name}: {e}"
 
         # Extract text content from MCP result
         parts = []

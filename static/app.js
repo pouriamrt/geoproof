@@ -1,5 +1,6 @@
 let eventSource = null;
 let steps = [];
+let solving = false;
 
 function setStatus(text, type = "") {
     const bar = document.getElementById("status-bar");
@@ -23,6 +24,7 @@ function submitQuestion() {
     const btn = document.getElementById("solve-btn");
     btn.disabled = true;
     btn.textContent = "Solving...";
+    solving = true;
     setStatus("Solving... this may take a moment.", "solving");
 
     // Close any existing connection
@@ -43,13 +45,16 @@ function submitQuestion() {
             setStatus(`Error: ${data.message}`, "error");
             finish();
         } else if (data.type === "done") {
+            solving = false;
             setStatus(`Solution complete — ${steps.length} steps.`);
             finish();
         }
     };
 
     eventSource.onerror = function () {
-        setStatus("Connection lost. Try again.", "error");
+        if (solving) {
+            setStatus("Connection lost. Try again.", "error");
+        }
         finish();
     };
 }
@@ -110,9 +115,31 @@ function selectStep(index) {
     }
 }
 
+function sanitizeSVG(svgString) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(svgString, "image/svg+xml");
+    const svg = doc.documentElement;
+
+    // Remove dangerous elements
+    const dangerous = svg.querySelectorAll("script, foreignObject, iframe, embed, object");
+    dangerous.forEach(el => el.remove());
+
+    // Remove event handler attributes from all elements
+    const allElements = svg.querySelectorAll("*");
+    allElements.forEach(el => {
+        for (const attr of [...el.attributes]) {
+            if (attr.name.startsWith("on") || attr.value.startsWith("javascript:")) {
+                el.removeAttribute(attr.name);
+            }
+        }
+    });
+
+    return svg.outerHTML;
+}
+
 function updateSVG(svgString) {
     const container = document.getElementById("svg-container");
-    container.innerHTML = svgString;
+    container.innerHTML = sanitizeSVG(svgString);
 }
 
 function finish() {

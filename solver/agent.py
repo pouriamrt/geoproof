@@ -1,14 +1,15 @@
-# solver/agent.py
 import re
 import json
 import logging
 from typing import AsyncGenerator
-from anthropic import Anthropic
+from anthropic import AsyncAnthropic
 from solver.mcp_client import MCPClientManager
 from solver.tools import filter_tools_for_agent
 from solver.prompts import SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
+
+MAX_ITERATIONS = 30
 
 
 def parse_steps_from_text(text: str) -> list[str]:
@@ -24,7 +25,7 @@ class GeometrySolver:
     def __init__(self, mcp: MCPClientManager, model: str = "claude-sonnet-4-20250514"):
         self.mcp = mcp
         self.model = model
-        self.client = Anthropic()
+        self.client = AsyncAnthropic()
 
     async def solve(self, question: str) -> AsyncGenerator[dict, None]:
         """
@@ -35,24 +36,36 @@ class GeometrySolver:
           {"type": "error", "message": str}
           {"type": "done"}
         """
-        # Get available tools
-        all_tools = await self.mcp.list_all_tools()
-        tools = filter_tools_for_agent(all_tools)
+        tools = filter_tools_for_agent(self.mcp.get_cached_tools())
 
         messages = [{"role": "user", "content": question}]
         step_number = 0
         current_svg = None
 
         try:
-            while True:
-                # Call Claude
-                response = self.client.messages.create(
+            for _iteration in range(MAX_ITERATIONS):
+                response = await self.client.messages.create(
                     model=self.model,
                     max_tokens=4096,
                     system=SYSTEM_PROMPT,
                     messages=messages,
                     tools=tools,
                 )
+
+                # Handle truncated responses
+                if response.stop_reason == "max_tokens":
+                    logger.warning("Claude response truncated (max_tokens).")
+                    # Still process any text that was generated
+                    for block in response.content:
+                        if block.type == "text" and block.text.strip():
+                            step_number += 1
+                            yield {
+                                "type": "step",
+                                "step_number": step_number,
+                                "text": block.text + "\n\n(Response truncated due to length.)",
+                                "svg": current_svg,
+                            }
+                    break
 
                 # Process response content
                 assistant_content = response.content
@@ -68,7 +81,6 @@ class GeometrySolver:
                         tool_args = block.input
                         logger.info(f"Tool call: {tool_name}({json.dumps(tool_args)[:200]})")
 
-                        # Execute tool on MCP server
                         result_text = await self.mcp.call_tool(tool_name, tool_args)
 
                         # Track SVG state
@@ -100,16 +112,20 @@ class GeometrySolver:
                             "svg": current_svg,
                         }
 
-                # If Claude is done (no more tool calls), we're finished
                 if response.stop_reason == "end_turn":
                     break
 
                 # Continue the conversation with tool results
                 if tool_results:
-                    messages.append({"role": "assistant", "content": assistant_content})
+                    messages.append({
+                        "role": "assistant",
+                        "content": [block.model_dump() for block in assistant_content],
+                    })
                     messages.append({"role": "user", "content": tool_results})
                 else:
                     break
+            else:
+                yield {"type": "error", "message": "Solution exceeded maximum iterations."}
 
         except Exception as e:
             logger.exception("Agent error")
