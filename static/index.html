@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visual Math Solver</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <header>
+        <h1>Visual Math Solver</h1>
+        <p class="subtitle">Step-by-step geometry with live visualization</p>
+    </header>
+
+    <div class="input-bar">
+        <input
+            type="text"
+            id="question-input"
+            placeholder="Enter a geometry problem... (e.g., 'Find the area of a triangle with vertices at (0,0), (4,0), and (0,3)')"
+            autofocus
+        />
+        <button id="solve-btn" onclick="submitQuestion()">Solve</button>
+    </div>
+
+    <main class="workspace">
+        <section class="steps-panel" id="steps-panel">
+            <h2>Solution Steps</h2>
+            <div id="steps-list" class="steps-list">
+                <p class="placeholder-text">Submit a geometry problem to see the step-by-step solution.</p>
+            </div>
+        </section>
+
+        <section class="viz-panel" id="viz-panel">
+            <h2>Visualization</h2>
+            <div id="svg-container" class="svg-container">
+                <p class="placeholder-text">The diagram will appear here as steps are solved.</p>
+            </div>
+        </section>
+    </main>
+
+    <div id="status-bar" class="status-bar"></div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
