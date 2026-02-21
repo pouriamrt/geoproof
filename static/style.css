@@ -1,0 +1,197 @@
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #f5f5f5;
+    color: #333;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+header {
+    background: #1a1a2e;
+    color: white;
+    padding: 1rem 2rem;
+}
+
+header h1 {
+    font-size: 1.5rem;
+    font-weight: 600;
+}
+
+.subtitle {
+    font-size: 0.875rem;
+    opacity: 0.7;
+    margin-top: 0.25rem;
+}
+
+.input-bar {
+    display: flex;
+    gap: 0.75rem;
+    padding: 1rem 2rem;
+    background: white;
+    border-bottom: 1px solid #e0e0e0;
+}
+
+#question-input {
+    flex: 1;
+    padding: 0.75rem 1rem;
+    font-size: 1rem;
+    border: 2px solid #e0e0e0;
+    border-radius: 8px;
+    outline: none;
+    transition: border-color 0.2s;
+}
+
+#question-input:focus {
+    border-color: #2196F3;
+}
+
+#solve-btn {
+    padding: 0.75rem 2rem;
+    font-size: 1rem;
+    font-weight: 600;
+    background: #2196F3;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+#solve-btn:hover {
+    background: #1976D2;
+}
+
+#solve-btn:disabled {
+    background: #bbb;
+    cursor: not-allowed;
+}
+
+.workspace {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+}
+
+.steps-panel {
+    width: 40%;
+    border-right: 1px solid #e0e0e0;
+    background: white;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.viz-panel {
+    width: 60%;
+    background: white;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.steps-panel h2,
+.viz-panel h2 {
+    font-size: 0.875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #888;
+    padding: 0.75rem 1.5rem;
+    border-bottom: 1px solid #f0f0f0;
+}
+
+.steps-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 1rem;
+}
+
+.step-card {
+    padding: 1rem 1.25rem;
+    margin-bottom: 0.75rem;
+    border-radius: 8px;
+    border-left: 4px solid #2196F3;
+    background: #fafafa;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.step-card:hover {
+    background: #f0f0f0;
+}
+
+.step-card.active {
+    background: #e3f2fd;
+    border-left-color: #1565C0;
+}
+
+.step-card .step-number {
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: #2196F3;
+    text-transform: uppercase;
+    margin-bottom: 0.5rem;
+}
+
+.step-card .step-text {
+    font-size: 0.9375rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+}
+
+.svg-container {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    overflow: auto;
+}
+
+.svg-container svg {
+    max-width: 100%;
+    max-height: 100%;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+}
+
+.placeholder-text {
+    color: #bbb;
+    font-style: italic;
+    text-align: center;
+    padding: 2rem;
+}
+
+.status-bar {
+    padding: 0.5rem 2rem;
+    font-size: 0.8125rem;
+    color: #888;
+    background: #fafafa;
+    border-top: 1px solid #e0e0e0;
+}
+
+.status-bar.error {
+    color: #d32f2f;
+    background: #ffebee;
+}
+
+.status-bar.solving {
+    color: #1565C0;
+    background: #e3f2fd;
+}
+
+@keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+}
+
+.solving-indicator {
+    display: inline-block;
+    animation: pulse 1.5s ease-in-out infinite;
+}
