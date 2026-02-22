@@ -8,7 +8,7 @@ from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from mcp import StdioServerParameters
-from google.adk.tools.mcp_tool import McpToolset
+from google.adk.tools.mcp_tool import McpToolset, StdioConnectionParams
 from solver.tools import exclude_tool_filter
 from solver.agent import GeometrySolver
 
@@ -38,23 +38,40 @@ async def lifespan(app: FastAPI):
 
     try:
         geogebra_toolset = McpToolset(
-            connection_params=StdioServerParameters(
-                command="npx",
-                args=["@gebrai/gebrai"],
+            connection_params=StdioConnectionParams(
+                server_params=StdioServerParameters(
+                    command="npx",
+                    args=["@gebrai/gebrai"],
+                ),
+                timeout=30,
             ),
             tool_filter=exclude_tool_filter,
         )
 
         svgwriter_toolset = McpToolset(
-            connection_params=StdioServerParameters(
-                command="uv",
-                args=["run", "python", os.path.join(SVGWRITER_PATH, "main.py")],
-                cwd=SVGWRITER_PATH,
+            connection_params=StdioConnectionParams(
+                server_params=StdioServerParameters(
+                    command="uv",
+                    args=["run", "python", os.path.join(SVGWRITER_PATH, "main.py")],
+                    cwd=SVGWRITER_PATH,
+                ),
+                timeout=30,
             ),
             tool_filter=exclude_tool_filter,
         )
 
         toolsets = [geogebra_toolset, svgwriter_toolset]
+
+        # Verify MCP tools are discoverable at startup (read-only check)
+        for i, ts in enumerate(toolsets):
+            try:
+                discovered = await ts.get_tools(readonly_context=None)
+                names = [t.name for t in discovered]
+                logger.info("Toolset %d: discovered %d tools: %s", i, len(names), names)
+            except Exception as e:
+                logger.error("Toolset %d: failed to discover tools: %s", i, e)
+
+
         solver = GeometrySolver(toolsets=toolsets, model=MODEL_NAME)
         logger.info("MCP toolsets configured, solver ready (model=%s).", MODEL_NAME)
     except Exception as e:
@@ -130,4 +147,4 @@ if __name__ == "__main__":
 
     signal.signal(signal.SIGBREAK, _force_exit)
 
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=8000)

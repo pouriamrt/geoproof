@@ -23,6 +23,33 @@ def parse_steps_from_text(text: str) -> list[str]:
     return parts if parts else [text]
 
 
+def _extract_svg_from_response(resp: types.FunctionResponse) -> str | None:
+    """Extract SVG string from a get_svg_string function response.
+
+    The ADK wraps MCP responses as:
+      resp.response = {'content': [{'type': 'text', 'text': '{"status":"ok","svg":"..."}'}]}
+    """
+    if not resp.response:
+        return None
+
+    content = resp.response.get("content") or resp.response.get("result")
+    if not content:
+        return None
+
+    for item in content:
+        text = item.get("text") if isinstance(item, dict) else getattr(item, "text", None)
+        if not text:
+            continue
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict) and parsed.get("status") == "ok":
+                return parsed.get("svg")
+        except (json.JSONDecodeError, TypeError):
+            continue
+
+    return None
+
+
 class GeometrySolver:
     """LLM-powered geometry solver using Google ADK with LiteLLM."""
 
@@ -66,21 +93,20 @@ class GeometrySolver:
                 session_id=session.id,
                 new_message=user_message,
             ):
-                # Skip tool call/response events — we only care about text
-                if event.get_function_calls() or event.get_function_responses():
-                    # Check function responses for SVG state updates
-                    for resp in event.get_function_responses() or []:
-                        if resp.name == "get_svg_string":
-                            try:
-                                parsed = json.loads(
-                                    resp.response
-                                    if isinstance(resp.response, str)
-                                    else json.dumps(resp.response)
-                                )
-                                if parsed.get("status") == "ok":
-                                    current_svg = parsed.get("svg")
-                            except (json.JSONDecodeError, AttributeError, TypeError):
-                                pass
+                # Handle tool call/response events
+                fn_calls = event.get_function_calls()
+                fn_responses = event.get_function_responses()
+                if fn_calls or fn_responses:
+                    if fn_calls:
+                        logger.info("Tool calls: %s", [c.name for c in fn_calls])
+                    if fn_responses:
+                        for resp in fn_responses:
+                            logger.info("Tool response: %s", resp.name)
+                            if resp.name == "get_svg_string":
+                                svg = _extract_svg_from_response(resp)
+                                if svg:
+                                    current_svg = svg
+                                    logger.info("SVG captured (%d chars)", len(svg))
                     continue
 
                 # Skip partial streaming chunks
@@ -111,6 +137,9 @@ class GeometrySolver:
             logger.exception("Agent error")
             yield {"type": "error", "message": str(e)}
         finally:
+            # Detach toolsets before closing the runner so it doesn't
+            # close our shared MCP connections.
+            agent.tools = []
             await runner.close()
 
         yield {"type": "done"}
