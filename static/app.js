@@ -73,12 +73,18 @@ function addStep(data) {
     const numberEl = document.createElement("div");
     numberEl.className = "step-number";
     numberEl.textContent = `Step ${data.step_number}`;
+    card.appendChild(numberEl);
+
+    if (data.title) {
+        const titleEl = document.createElement("div");
+        titleEl.className = "step-title";
+        titleEl.textContent = data.title;
+        card.appendChild(titleEl);
+    }
 
     const textEl = document.createElement("div");
     textEl.className = "step-text";
     textEl.textContent = data.text;
-
-    card.appendChild(numberEl);
     card.appendChild(textEl);
     stepsList.appendChild(card);
 

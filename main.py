@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from mcp import StdioServerParameters
 from google.adk.tools.mcp_tool import McpToolset, StdioConnectionParams
-from solver.tools import exclude_tool_filter
+from solver.tools import solver_tool_filter, renderer_tool_filter
 from solver.agent import GeometrySolver
 
 load_dotenv(override=True)
@@ -21,7 +21,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Global state
 solver: GeometrySolver | None = None
-toolsets: list[McpToolset] = []
+_toolsets: list[McpToolset] = []
 _solve_lock = asyncio.Lock()
 
 SVGWRITER_PATH = os.environ.get(
@@ -34,7 +34,7 @@ MODEL_NAME = os.environ.get("MODEL_NAME", "openai/gpt-5.2")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global solver, toolsets
+    global solver, _toolsets
 
     try:
         geogebra_toolset = McpToolset(
@@ -45,7 +45,7 @@ async def lifespan(app: FastAPI):
                 ),
                 timeout=30,
             ),
-            tool_filter=exclude_tool_filter,
+            tool_filter=solver_tool_filter,
         )
 
         svgwriter_toolset = McpToolset(
@@ -57,13 +57,14 @@ async def lifespan(app: FastAPI):
                 ),
                 timeout=30,
             ),
-            tool_filter=exclude_tool_filter,
+            tool_filter=renderer_tool_filter,
         )
 
-        toolsets = [geogebra_toolset, svgwriter_toolset]
+        all_toolsets = [geogebra_toolset, svgwriter_toolset]
+        _toolsets = all_toolsets
 
         # Verify MCP tools are discoverable at startup (read-only check)
-        for i, ts in enumerate(toolsets):
+        for i, ts in enumerate(all_toolsets):
             try:
                 discovered = await ts.get_tools(readonly_context=None)
                 names = [t.name for t in discovered]
@@ -71,8 +72,11 @@ async def lifespan(app: FastAPI):
             except Exception as e:
                 logger.error("Toolset %d: failed to discover tools: %s", i, e)
 
-
-        solver = GeometrySolver(toolsets=toolsets, model=MODEL_NAME)
+        solver = GeometrySolver(
+            geogebra_toolset=geogebra_toolset,
+            svgwriter_toolset=svgwriter_toolset,
+            model=MODEL_NAME,
+        )
         logger.info("MCP toolsets configured, solver ready (model=%s).", MODEL_NAME)
     except Exception as e:
         logger.error(f"Failed to configure MCP toolsets: {e}")
@@ -81,14 +85,14 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown: close MCP connections with timeout to prevent hang on Ctrl+C
-    for ts in toolsets:
+    for ts in _toolsets:
         try:
             await asyncio.wait_for(ts.close(), timeout=5.0)
         except asyncio.TimeoutError:
             logger.warning("Toolset close timed out, forcing shutdown.")
         except Exception as e:
             logger.warning(f"Error closing toolset: {e}")
-    toolsets.clear()
+    _toolsets.clear()
 
 
 app = FastAPI(title="Visual Math Solver", lifespan=lifespan)
