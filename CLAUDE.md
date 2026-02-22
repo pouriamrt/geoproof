@@ -25,33 +25,34 @@ Tests run without MCP servers or API keys — they use mocked transports.
 
 ## Architecture
 
-**Visual Math Solver** is a geometry proof solver that streams step-by-step solutions with progressive SVG diagrams via Server-Sent Events.
+**Visual Math Solver** is a geometry proof solver that streams step-by-step solutions with progressive Canvas diagrams via Server-Sent Events.
 
-### Two-Subagent Architecture
+### Solver + Canvas Architecture
 
 ```
 Browser (SSE) → FastAPI /solve → Orchestrator (Python)
                                     │
-                                    ├─→ Solver Agent (LLM + GeoGebra MCP)
-                                    │     Reasons step-by-step, outputs structured JSON
-                                    │
-                                    └─→ Renderer Agent (LLM + SVG Writer MCP)
-                                          Creates fresh SVG per step from accumulated draw instructions
+                                    └─→ Solver Agent (LLM + GeoGebra MCP)
+                                          Reasons step-by-step, outputs structured JSON
+                                          │
+                                    Python converts math→pixel coords
+                                          │
+                                    SSE streams draw instructions → Browser Canvas 2D
 ```
 
-**Flow:** The Solver agent runs first, reasoning through the entire problem with GeoGebra and emitting structured JSON blocks (one per step). The Python orchestrator parses these, then for each step accumulates drawing instructions and invokes the Renderer agent to produce a fresh SVG. Each step's SVG is self-contained — Step 1 shows only the triangle, Step 2 shows triangle + bisector, etc.
+**Flow:** The Solver agent reasons through the entire problem with GeoGebra and emits structured JSON blocks (one per step). The Python orchestrator parses these, accumulates draw instructions per step, converts math coordinates to pixel coordinates, and streams the instructions to the frontend via SSE. The browser renders each step deterministically on an HTML Canvas using the Canvas 2D API.
 
 ### Key Modules
 
-- **`main.py`** — FastAPI app. Lifespan context manages MCP subprocess lifecycle. `_solve_lock` serializes requests. Passes separate `geogebra_toolset` and `svgwriter_toolset` to the solver.
-- **`solver/agent.py`** — `GeometrySolver` orchestrator with `_run_solver()` and `_run_renderer()` methods. `parse_solver_steps()` extracts JSON blocks from Solver output via regex. `_build_renderer_message()` serializes accumulated draw instructions for the Renderer.
-- **`solver/tools.py`** — `solver_tool_filter()` (GeoGebra only) and `renderer_tool_filter()` (SVG Writer only) ensure each agent sees only its relevant tools.
-- **`solver/prompts.py`** — `SOLVER_PROMPT` (step-by-step reasoning with GeoGebra, structured JSON output) and `RENDERER_PROMPT` (SVG creation from draw instructions).
-- **`static/`** — Vanilla HTML/CSS/JS frontend. Two-panel layout (steps list + SVG viewer). Clicking a step shows that step's self-contained SVG. `sanitizeSVG()` strips scripts and event handlers before DOM injection.
+- **`main.py`** — FastAPI app. Lifespan context manages the GeoGebra MCP subprocess. `_solve_lock` serializes requests.
+- **`solver/agent.py`** — `GeometrySolver` orchestrator with `_run_solver()`. `parse_solver_steps()` extracts JSON blocks from Solver output via regex. Coordinate conversion functions (`_math_to_svg`, `_convert_instructions_to_svg`) transform math coords to pixel coords.
+- **`solver/tools.py`** — `solver_tool_filter()` keeps GeoGebra computation tools; blocks excluded utility tools.
+- **`solver/prompts.py`** — `SOLVER_PROMPT` defines step-by-step reasoning with GeoGebra and structured JSON output.
+- **`static/`** — Vanilla HTML/CSS/JS frontend. Two-panel layout (steps list + Canvas viewer). `renderToCanvas()` draws instructions deterministically via Canvas 2D API. Clicking a step re-renders that step's accumulated instructions.
 
 ### Provider Abstraction
 
-Google ADK orchestrates both subagents; LiteLLM routes LLM calls to any provider. Model is configured via `MODEL_NAME` env var using LiteLLM format (e.g., `openai/gpt-4o`, `anthropic/claude-sonnet-4-20250514`). The corresponding API key env var must be set (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.).
+Google ADK orchestrates the Solver agent; LiteLLM routes LLM calls to any provider. Model is configured via `MODEL_NAME` env var using LiteLLM format (e.g., `openai/gpt-4o`, `anthropic/claude-sonnet-4-20250514`). The corresponding API key env var must be set (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, etc.).
 
 ### Solver Output Format
 
@@ -68,12 +69,13 @@ The Solver emits fenced JSON code blocks that the orchestrator parses:
 }
 ```
 
-Coordinate conversion: `svg_x = math_x * 80 + 80`, `svg_y = 520 - math_y * 80` on a 600x600 canvas.
+Coordinate conversion: `pixel_x = math_x * SCALE + offset_x`, `pixel_y = svg_h - (math_y * SCALE + offset_y)`. Layout is computed dynamically from the bounding box of all draw instructions across all steps.
 
-### MCP Response Structure
+### Draw Instruction Types
 
-MCP tool responses are wrapped: `response["result"]["content"][0]["text"]`. The `_extract_svg_from_response` function in `agent.py` handles this unwrapping — a past bug source when the nesting was assumed to be flat.
-
-## External Dependency
-
-The SVG Writer MCP server lives in a separate repo (`svgwriter-mcp`), expected adjacent to this project or at the path in `SVGWRITER_MCP_PATH` env var. It must be cloned and `uv sync`'d separately.
+The Canvas renderer supports these instruction types (all coordinates in pixels after conversion):
+- **polygon** — `points`, `stroke`, `fill`, `stroke_width`
+- **point** — `pos`, `label`, `color`
+- **line** — `from`, `to`, `stroke`, `stroke_width`
+- **arc** — `center`, `radius`, `start_angle`, `end_angle`, `stroke`
+- **circle** — `center`, `radius`, `stroke`, `fill`

@@ -15,10 +15,14 @@ function submitQuestion() {
 
     // Reset UI
     const stepsList = document.getElementById("steps-list");
-    const svgContainer = document.getElementById("svg-container");
     stepsList.innerHTML = "";
-    svgContainer.innerHTML = '<p class="placeholder-text">Waiting for first step...</p>';
     steps = [];
+
+    // Clear canvas and show placeholder
+    const canvas = document.getElementById("geo-canvas");
+    canvas.width = 0;
+    canvas.height = 0;
+    document.getElementById("canvas-placeholder").style.display = "";
 
     // Disable input during solving
     const btn = document.getElementById("solve-btn");
@@ -97,9 +101,9 @@ function addStep(data) {
     // Scroll to latest step
     card.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
-    // Update SVG
-    if (data.svg) {
-        updateSVG(data.svg);
+    // Render to canvas
+    if (data.draw && data.draw.length > 0) {
+        renderToCanvas(data.draw, data.width, data.height);
     }
 
     setStatus(`Step ${data.step_number} received...`, "solving");
@@ -115,37 +119,136 @@ function selectStep(index) {
         c.className = i === index ? "step-card active" : "step-card";
     });
 
-    // Show SVG for that step
-    if (step.svg) {
-        updateSVG(step.svg);
+    // Re-render canvas for that step
+    if (step.draw && step.draw.length > 0) {
+        renderToCanvas(step.draw, step.width, step.height);
     }
 }
 
-function sanitizeSVG(svgString) {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(svgString, "image/svg+xml");
-    const svg = doc.documentElement;
+function renderToCanvas(instructions, width, height) {
+    const canvas = document.getElementById("geo-canvas");
+    const placeholder = document.getElementById("canvas-placeholder");
+    placeholder.style.display = "none";
 
-    // Remove dangerous elements
-    const dangerous = svg.querySelectorAll("script, foreignObject, iframe, embed, object");
-    dangerous.forEach(el => el.remove());
+    // Set canvas size (use devicePixelRatio for sharp rendering on HiDPI)
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    canvas.style.width = width + "px";
+    canvas.style.height = height + "px";
 
-    // Remove event handler attributes from all elements
-    const allElements = svg.querySelectorAll("*");
-    allElements.forEach(el => {
-        for (const attr of [...el.attributes]) {
-            if (attr.name.startsWith("on") || attr.value.startsWith("javascript:")) {
-                el.removeAttribute(attr.name);
-            }
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+
+    // Clear
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+
+    // Draw each instruction
+    for (const instr of instructions) {
+        switch (instr.type) {
+            case "polygon":
+                drawPolygon(ctx, instr);
+                break;
+            case "point":
+                drawPoint(ctx, instr);
+                break;
+            case "line":
+                drawLine(ctx, instr);
+                break;
+            case "arc":
+                drawArc(ctx, instr);
+                break;
+            case "circle":
+                drawCircle(ctx, instr);
+                break;
         }
-    });
-
-    return svg.outerHTML;
+    }
 }
 
-function updateSVG(svgString) {
-    const container = document.getElementById("svg-container");
-    container.innerHTML = sanitizeSVG(svgString);
+function drawPolygon(ctx, instr) {
+    const pts = instr.points || [];
+    if (pts.length < 2) return;
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i][0], pts[i][1]);
+    }
+    ctx.closePath();
+
+    if (instr.fill && instr.fill !== "none") {
+        ctx.fillStyle = instr.fill;
+        ctx.fill();
+    }
+    ctx.strokeStyle = instr.stroke || "#333333";
+    ctx.lineWidth = instr.stroke_width || 2;
+    ctx.stroke();
+}
+
+function drawPoint(ctx, instr) {
+    const [x, y] = instr.pos || [0, 0];
+    const color = instr.color || "#333333";
+    const radius = 4;
+
+    // Dot
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+
+    // Label
+    if (instr.label) {
+        ctx.font = "bold 14px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        ctx.fillStyle = "#333333";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(instr.label, x + 8, y - 6);
+    }
+}
+
+function drawLine(ctx, instr) {
+    const [x1, y1] = instr.from || [0, 0];
+    const [x2, y2] = instr.to || [0, 0];
+
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = instr.stroke || "#333333";
+    ctx.lineWidth = instr.stroke_width || 1.5;
+    ctx.stroke();
+}
+
+function drawArc(ctx, instr) {
+    const [cx, cy] = instr.center || [0, 0];
+    const r = instr.radius || 20;
+    // Angles from solver are in degrees; canvas needs radians.
+    // Y-axis is flipped in pixel coords, so negate angles and swap start/end.
+    const startDeg = instr.start_angle || 0;
+    const endDeg = instr.end_angle || 360;
+    const startRad = -endDeg * Math.PI / 180;
+    const endRad = -startDeg * Math.PI / 180;
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, startRad, endRad);
+    ctx.strokeStyle = instr.stroke || "#F44336";
+    ctx.lineWidth = instr.stroke_width || 1.5;
+    ctx.stroke();
+}
+
+function drawCircle(ctx, instr) {
+    const [cx, cy] = instr.center || [0, 0];
+    const r = instr.radius || 10;
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+
+    if (instr.fill && instr.fill !== "none") {
+        ctx.fillStyle = instr.fill;
+        ctx.fill();
+    }
+    ctx.strokeStyle = instr.stroke || "#333333";
+    ctx.lineWidth = instr.stroke_width || 1.5;
+    ctx.stroke();
 }
 
 function finish() {

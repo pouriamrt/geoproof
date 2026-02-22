@@ -9,7 +9,7 @@ from google.adk.runners import InMemoryRunner
 from google.adk.tools.mcp_tool import McpToolset
 from google.genai import types
 
-from solver.prompts import SOLVER_PROMPT, RENDERER_PROMPT
+from solver.prompts import SOLVER_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -29,28 +29,6 @@ def parse_solver_steps(text: str) -> list[dict]:
             continue
     return steps
 
-
-def _extract_svg_from_response(resp: types.FunctionResponse) -> str | None:
-    """Extract SVG string from a get_svg_string function response."""
-    if not resp.response:
-        return None
-
-    content = resp.response.get("content") or resp.response.get("result")
-    if not content:
-        return None
-
-    for item in content:
-        text = item.get("text") if isinstance(item, dict) else getattr(item, "text", None)
-        if not text:
-            continue
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict) and parsed.get("status") == "ok":
-                return parsed.get("svg")
-        except (json.JSONDecodeError, TypeError):
-            continue
-
-    return None
 
 
 SCALE = 80  # pixels per math unit
@@ -147,50 +125,16 @@ def _convert_instructions_to_svg(instructions: list[dict], layout: dict) -> list
     return converted
 
 
-def _build_renderer_message(
-    all_draw_instructions: list[dict],
-    current_step: int,
-    layout: dict,
-) -> str:
-    """Build the message to send to the Renderer agent."""
-    svg_instructions = _convert_instructions_to_svg(all_draw_instructions, layout)
-    return json.dumps({
-        "current_step": current_step,
-        "width": layout["width"],
-        "height": layout["height"],
-        "instructions": svg_instructions,
-    }, indent=2)
-
-
-def _ensure_viewbox(svg: str, layout: dict) -> str:
-    """Ensure the SVG has correct width, height, and viewBox attributes."""
-    if not svg:
-        return svg
-    w, h = layout["width"], layout["height"]
-    # Strip existing width, height, viewBox attributes
-    svg = re.sub(r'\s+width="[^"]*"', '', svg, count=1)
-    svg = re.sub(r'\s+height="[^"]*"', '', svg, count=1)
-    svg = re.sub(r'\s+viewBox="[^"]*"', '', svg, count=1)
-    # Inject our computed attributes right after <svg
-    svg = svg.replace(
-        "<svg",
-        f'<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}"',
-        1,
-    )
-    return svg
-
 
 class GeometrySolver:
-    """Two-subagent geometry solver: Solver (reasoning) + Renderer (SVG)."""
+    """Geometry solver: Solver agent reasons with GeoGebra, frontend renders via Canvas."""
 
     def __init__(
         self,
         geogebra_toolset: McpToolset,
-        svgwriter_toolset: McpToolset,
         model: str = "openai/gpt-4o",
     ):
         self.geogebra_toolset = geogebra_toolset
-        self.svgwriter_toolset = svgwriter_toolset
         self.model = model
 
     async def _run_solver(self, question: str) -> str:
@@ -247,67 +191,18 @@ class GeometrySolver:
 
         return "\n".join(full_text)
 
-    async def _run_renderer(self, draw_message: str) -> str | None:
-        """Run the Renderer agent and return the SVG string."""
-        agent = LlmAgent(
-            model=LiteLlm(model=self.model),
-            name="svg_renderer",
-            description="Renders geometry diagrams as SVG.",
-            instruction=RENDERER_PROMPT,
-            tools=[self.svgwriter_toolset],
-        )
-
-        runner = InMemoryRunner(agent=agent, app_name="renderer_agent")
-        session = await runner.session_service.create_session(
-            app_name="renderer_agent", user_id="user",
-        )
-
-        user_message = types.Content(
-            role="user",
-            parts=[types.Part(text=draw_message)],
-        )
-
-        svg_result = None
-        try:
-            async for event in runner.run_async(
-                user_id="user",
-                session_id=session.id,
-                new_message=user_message,
-            ):
-                fn_responses = event.get_function_responses()
-                if fn_responses:
-                    for resp in fn_responses:
-                        if resp.name == "get_svg_string":
-                            svg = _extract_svg_from_response(resp)
-                            if svg:
-                                svg_result = svg
-                                logger.info("Renderer SVG captured (%d chars)", len(svg))
-                    continue
-
-                if event.get_function_calls():
-                    fn_calls = event.get_function_calls()
-                    logger.info("Renderer tool calls: %s", [c.name for c in fn_calls])
-                    continue
-
-                if event.partial:
-                    continue
-        finally:
-            agent.tools = []
-            await runner.close()
-
-        return svg_result
-
     async def solve(self, question: str) -> AsyncGenerator[dict, None]:
         """
-        Solve a geometry question with progressive SVG diagrams.
+        Solve a geometry question with progressive Canvas diagrams.
 
         Yields dicts:
-          {"type": "step", "step_number": int, "title": str, "text": str, "svg": str | None}
+          {"type": "step", "step_number": int, "title": str, "text": str,
+           "draw": list[dict], "width": int, "height": int}
           {"type": "error", "message": str}
           {"type": "done"}
         """
         try:
-            # Phase 1: Run Solver agent to get all steps
+            # Run Solver agent to get all steps
             logger.info("Starting Solver agent...")
             solver_output = await self._run_solver(question)
             logger.info("Solver output length: %d chars", len(solver_output))
@@ -332,7 +227,7 @@ class GeometrySolver:
                         layout["width"], layout["height"],
                         layout["offset_x"], layout["offset_y"])
 
-            # Phase 2: For each step, accumulate draw instructions and render
+            # For each step, accumulate draw instructions and send to frontend
             all_draw_instructions = []
 
             for step in steps:
@@ -341,28 +236,23 @@ class GeometrySolver:
                 explanation = step.get("explanation", "")
                 new_draws = step.get("draw", [])
 
-                # Tag new instructions with step number
-                for instr in new_draws:
-                    instr["_step"] = step_num
                 all_draw_instructions.extend(new_draws)
 
-                # Render progressive SVG
-                svg = None
-                if all_draw_instructions:
-                    draw_msg = _build_renderer_message(
-                        all_draw_instructions, step_num, layout)
-                    logger.info("Rendering step %d (%d total instructions)...",
-                                step_num, len(all_draw_instructions))
-                    svg = await self._run_renderer(draw_msg)
-                    if svg:
-                        svg = _ensure_viewbox(svg, layout)
+                # Convert accumulated math coords to pixel coords
+                pixel_instructions = _convert_instructions_to_svg(
+                    all_draw_instructions, layout)
+
+                logger.info("Step %d: %d total draw instructions",
+                            step_num, len(all_draw_instructions))
 
                 yield {
                     "type": "step",
                     "step_number": step_num,
                     "title": title,
                     "text": explanation,
-                    "svg": svg,
+                    "draw": pixel_instructions,
+                    "width": layout["width"],
+                    "height": layout["height"],
                 }
 
         except Exception as e:

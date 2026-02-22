@@ -32,15 +32,7 @@ EXCLUDED_TOOLS = {
 }
 
 
-# SVG Writer drawing tools (should only be visible to the Renderer subagent)
-_SVG_TOOLS = {
-    "create_document", "add_line", "add_circle", "add_polygon",
-    "add_text", "add_path", "add_rect", "add_ellipse", "add_image",
-    "add_group", "get_svg_string", "remove_element", "update_element",
-    "list_elements", "list_documents",
-}
-
-# GeoGebra tool name prefix (should only be visible to the Solver subagent)
+# GeoGebra tool name prefix
 _GEOGEBRA_PREFIX = "geogebra_"
 
 
@@ -53,24 +45,10 @@ def exclude_tool_filter(tool, readonly_context=None) -> bool:
 
 
 def solver_tool_filter(tool, readonly_context=None) -> bool:
-    """ToolPredicate for the Solver subagent.
+    """ToolPredicate for the Solver agent.
 
-    Keeps GeoGebra computation tools; blocks EXCLUDED_TOOLS and SVG drawing tools.
+    Keeps GeoGebra computation tools; blocks EXCLUDED_TOOLS.
     """
     if tool.name in EXCLUDED_TOOLS:
-        return False
-    if tool.name in _SVG_TOOLS:
-        return False
-    return True
-
-
-def renderer_tool_filter(tool, readonly_context=None) -> bool:
-    """ToolPredicate for the Renderer subagent.
-
-    Keeps SVG Writer drawing tools; blocks EXCLUDED_TOOLS and GeoGebra tools.
-    """
-    if tool.name in EXCLUDED_TOOLS:
-        return False
-    if tool.name.startswith(_GEOGEBRA_PREFIX):
         return False
     return True

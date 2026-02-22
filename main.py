@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from mcp import StdioServerParameters
 from google.adk.tools.mcp_tool import McpToolset, StdioConnectionParams
-from solver.tools import solver_tool_filter, renderer_tool_filter
+from solver.tools import solver_tool_filter
 from solver.agent import GeometrySolver
 
 load_dotenv(override=True)
@@ -23,11 +23,6 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 solver: GeometrySolver | None = None
 _toolsets: list[McpToolset] = []
 _solve_lock = asyncio.Lock()
-
-SVGWRITER_PATH = os.environ.get(
-    "SVGWRITER_MCP_PATH",
-    os.path.join(BASE_DIR, "..", "svgwriter-mcp"),
-)
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "openai/gpt-5.2")
 
@@ -48,36 +43,21 @@ async def lifespan(app: FastAPI):
             tool_filter=solver_tool_filter,
         )
 
-        svgwriter_toolset = McpToolset(
-            connection_params=StdioConnectionParams(
-                server_params=StdioServerParameters(
-                    command="uv",
-                    args=["run", "python", os.path.join(SVGWRITER_PATH, "main.py")],
-                    cwd=SVGWRITER_PATH,
-                ),
-                timeout=30,
-            ),
-            tool_filter=renderer_tool_filter,
-        )
-
-        all_toolsets = [geogebra_toolset, svgwriter_toolset]
-        _toolsets = all_toolsets
+        _toolsets = [geogebra_toolset]
 
         # Verify MCP tools are discoverable at startup (read-only check)
-        for i, ts in enumerate(all_toolsets):
-            try:
-                discovered = await ts.get_tools(readonly_context=None)
-                names = [t.name for t in discovered]
-                logger.info("Toolset %d: discovered %d tools: %s", i, len(names), names)
-            except Exception as e:
-                logger.error("Toolset %d: failed to discover tools: %s", i, e)
+        try:
+            discovered = await geogebra_toolset.get_tools(readonly_context=None)
+            names = [t.name for t in discovered]
+            logger.info("GeoGebra toolset: discovered %d tools: %s", len(names), names)
+        except Exception as e:
+            logger.error("GeoGebra toolset: failed to discover tools: %s", e)
 
         solver = GeometrySolver(
             geogebra_toolset=geogebra_toolset,
-            svgwriter_toolset=svgwriter_toolset,
             model=MODEL_NAME,
         )
-        logger.info("MCP toolsets configured, solver ready (model=%s).", MODEL_NAME)
+        logger.info("GeoGebra MCP configured, solver ready (model=%s).", MODEL_NAME)
     except Exception as e:
         logger.error(f"Failed to configure MCP toolsets: {e}")
         logger.info("Running in degraded mode (no MCP).")

@@ -1,5 +1,5 @@
 from unittest.mock import MagicMock
-from solver.tools import exclude_tool_filter, solver_tool_filter, renderer_tool_filter, EXCLUDED_TOOLS
+from solver.tools import exclude_tool_filter, solver_tool_filter, EXCLUDED_TOOLS
 
 
 def _make_mock_tool(name):
@@ -45,21 +45,7 @@ def test_solver_keeps_geogebra_tools():
     assert solver_tool_filter(_make_mock_tool("geogebra_solve_equation")) is True
 
 
-def test_solver_blocks_svg_tools():
-    assert solver_tool_filter(_make_mock_tool("create_document")) is False
-    assert solver_tool_filter(_make_mock_tool("add_line")) is False
-    assert solver_tool_filter(_make_mock_tool("get_svg_string")) is False
-
-
-# --- renderer_tool_filter tests ---
-
-
-def test_renderer_keeps_svg_tools():
-    assert renderer_tool_filter(_make_mock_tool("create_document")) is True
-    assert renderer_tool_filter(_make_mock_tool("add_line")) is True
-    assert renderer_tool_filter(_make_mock_tool("get_svg_string")) is True
-
-
-def test_renderer_blocks_geogebra_tools():
-    assert renderer_tool_filter(_make_mock_tool("geogebra_create_point")) is False
-    assert renderer_tool_filter(_make_mock_tool("geogebra_solve_equation")) is False
+def test_solver_keeps_non_excluded_tools():
+    """Solver filter now keeps all non-excluded tools (no SVG tools to block)."""
+    assert solver_tool_filter(_make_mock_tool("create_document")) is True
+    assert solver_tool_filter(_make_mock_tool("add_line")) is True

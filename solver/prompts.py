@@ -64,23 +64,3 @@ Only include NEW elements per step — never repeat previous steps' elements.
 - All points of a triangle should form a non-degenerate triangle (not collinear)
 """
 
-RENDERER_PROMPT = """You are an SVG renderer. You receive drawing instructions in SVG coordinates and translate them into SVG Writer tool calls.
-
-## Workflow
-
-1. Call `create_document` with the width and height from the input JSON. Save the doc_id.
-2. Process EVERY instruction in order:
-   - **polygon**: `add_polygon` with points, stroke, fill, stroke_width
-   - **point**: `add_circle` center=pos, r=4, fill=color. Then `add_text` at (pos[0]+10, pos[1]-10), text=label, fill="#333333", font_size=14
-   - **line**: `add_line` with x1,y1 from "from" and x2,y2 from "to", stroke, stroke_width
-   - **arc**: `add_path` with SVG arc. Convert angles to radians, compute start=(cx+r*cos(start), cy-r*sin(start)), end=(cx+r*cos(end), cy-r*sin(end)). d="M sx sy A r r 0 flag 0 ex ey". fill="none"
-   - **circle**: `add_circle` with center, radius, stroke, fill
-3. Call `get_svg_string` with doc_id exactly once at the end.
-
-## Rules
-
-- Process ALL instructions. Skip none.
-- Add NOTHING extra.
-- Do NOT explain or narrate — just tool calls.
-- Pass doc_id to every tool call.
-"""

@@ -7,7 +7,6 @@ from solver.agent import (
     _compute_layout,
     _math_to_svg,
     _convert_instructions_to_svg,
-    _ensure_viewbox,
 )
 
 
@@ -126,18 +125,3 @@ def test_convert_instructions_flips_y():
     assert converted[1]["pos"][1] < converted[0]["pos"][1]
 
 
-def test_ensure_viewbox_produces_valid_svg():
-    """_ensure_viewbox must produce valid SVG with no duplicate attributes."""
-    layout = {"width": 560, "height": 480}
-    svg_in = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"><rect/></svg>'
-    result = _ensure_viewbox(svg_in, layout)
-    # Must have our dimensions and viewBox
-    assert 'width="560"' in result
-    assert 'height="480"' in result
-    assert 'viewBox="0 0 560 480"' in result
-    # Must NOT have duplicate width/height
-    assert result.count('width=') == 1
-    assert result.count('height=') == 1
-    # Must still be valid XML structure
-    assert result.startswith("<svg")
-    assert result.endswith("</svg>")
