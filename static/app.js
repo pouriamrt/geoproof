@@ -2,6 +2,11 @@ let eventSource = null;
 let steps = [];
 let solving = false;
 
+// Step queue for paced reveal
+let pendingSteps = [];
+let revealTimer = null;
+const STEP_REVEAL_DELAY = 1500; // ms between step reveals
+
 function setStatus(text, type = "") {
     const bar = document.getElementById("status-bar");
     bar.textContent = text;
@@ -17,11 +22,17 @@ function submitQuestion() {
     const stepsList = document.getElementById("steps-list");
     stepsList.innerHTML = "";
     steps = [];
+    pendingSteps = [];
+    if (revealTimer) {
+        clearTimeout(revealTimer);
+        revealTimer = null;
+    }
 
     // Clear canvas and show placeholder
     const canvas = document.getElementById("geo-canvas");
     canvas.width = 0;
     canvas.height = 0;
+    canvas.style.opacity = "1";
     document.getElementById("canvas-placeholder").style.display = "";
 
     // Disable input during solving
@@ -44,14 +55,17 @@ function submitQuestion() {
         const data = JSON.parse(event.data);
 
         if (data.type === "step") {
-            addStep(data);
+            enqueueStep(data);
         } else if (data.type === "error") {
             setStatus(`Error: ${data.message}`, "error");
             finish();
         } else if (data.type === "done") {
+            // Don't finish until all queued steps are revealed
             solving = false;
-            setStatus(`Solution complete — ${steps.length} steps.`);
-            finish();
+            if (pendingSteps.length === 0 && !revealTimer) {
+                setStatus(`Solution complete — ${steps.length} steps.`);
+                finish();
+            }
         }
     };
 
@@ -63,14 +77,41 @@ function submitQuestion() {
     };
 }
 
+function enqueueStep(data) {
+    pendingSteps.push(data);
+    // Start draining if not already running
+    if (!revealTimer) {
+        revealNextStep();
+    }
+}
+
+function revealNextStep() {
+    if (pendingSteps.length === 0) {
+        revealTimer = null;
+        // If solver is done and queue is drained, show completion
+        if (!solving) {
+            setStatus(`Solution complete — ${steps.length} steps.`);
+            finish();
+        }
+        return;
+    }
+
+    const data = pendingSteps.shift();
+    addStep(data);
+
+    // Schedule next reveal
+    revealTimer = setTimeout(revealNextStep, STEP_REVEAL_DELAY);
+}
+
 function addStep(data) {
+    const prevCount = steps.length > 0 ? steps[steps.length - 1].draw.length : 0;
     steps.push(data);
 
     const stepsList = document.getElementById("steps-list");
 
-    // Create step card
+    // Create step card with entrance animation
     const card = document.createElement("div");
-    card.className = "step-card active";
+    card.className = "step-card step-entering";
     card.dataset.index = steps.length - 1;
     card.onclick = () => selectStep(steps.length - 1);
 
@@ -92,21 +133,28 @@ function addStep(data) {
     card.appendChild(textEl);
     stepsList.appendChild(card);
 
+    // Trigger entrance animation after DOM insertion
+    requestAnimationFrame(() => {
+        card.className = "step-card active";
+    });
+
     // Deactivate previous cards
     const allCards = stepsList.querySelectorAll(".step-card");
     allCards.forEach((c, i) => {
-        c.className = i === allCards.length - 1 ? "step-card active" : "step-card";
+        if (i < allCards.length - 1) {
+            c.classList.remove("active", "step-entering");
+        }
     });
 
     // Scroll to latest step
     card.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
-    // Render to canvas
+    // Render to canvas with transition
     if (data.draw && data.draw.length > 0) {
-        renderToCanvas(data.draw, data.width, data.height);
+        transitionCanvas(data.draw, data.width, data.height, prevCount);
     }
 
-    setStatus(`Step ${data.step_number} received...`, "solving");
+    setStatus(`Step ${data.step_number}: ${data.title || ""}`, "solving");
 }
 
 function selectStep(index) {
@@ -119,13 +167,27 @@ function selectStep(index) {
         c.className = i === index ? "step-card active" : "step-card";
     });
 
-    // Re-render canvas for that step
+    // Find how many instructions were from previous steps
+    const prevCount = index > 0 ? steps[index - 1].draw.length : 0;
+
+    // Re-render canvas with highlight on this step's new elements
     if (step.draw && step.draw.length > 0) {
-        renderToCanvas(step.draw, step.width, step.height);
+        transitionCanvas(step.draw, step.width, step.height, prevCount);
     }
 }
 
-function renderToCanvas(instructions, width, height) {
+function transitionCanvas(instructions, width, height, prevCount) {
+    const canvas = document.getElementById("geo-canvas");
+
+    // Fade out, render, fade in
+    canvas.style.opacity = "0";
+    setTimeout(() => {
+        renderToCanvas(instructions, width, height, prevCount);
+        canvas.style.opacity = "1";
+    }, 200);
+}
+
+function renderToCanvas(instructions, width, height, prevCount) {
     const canvas = document.getElementById("geo-canvas");
     const placeholder = document.getElementById("canvas-placeholder");
     placeholder.style.display = "none";
@@ -140,29 +202,52 @@ function renderToCanvas(instructions, width, height) {
     const ctx = canvas.getContext("2d");
     ctx.scale(dpr, dpr);
 
-    // Clear
+    // Clear with white background
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, width, height);
 
-    // Draw each instruction
-    for (const instr of instructions) {
-        switch (instr.type) {
-            case "polygon":
-                drawPolygon(ctx, instr);
-                break;
-            case "point":
-                drawPoint(ctx, instr);
-                break;
-            case "line":
-                drawLine(ctx, instr);
-                break;
-            case "arc":
-                drawArc(ctx, instr);
-                break;
-            case "circle":
-                drawCircle(ctx, instr);
-                break;
-        }
+    // Draw previous elements (slightly faded)
+    ctx.globalAlpha = 0.4;
+    for (let i = 0; i < prevCount && i < instructions.length; i++) {
+        drawInstruction(ctx, instructions[i]);
+    }
+
+    // Draw new elements (full opacity, with glow highlight)
+    ctx.globalAlpha = 1.0;
+    for (let i = prevCount; i < instructions.length; i++) {
+        const instr = instructions[i];
+        // Glow effect for new elements
+        ctx.shadowColor = instr.stroke || instr.color || "#2196F3";
+        ctx.shadowBlur = 8;
+        drawInstruction(ctx, instr);
+        ctx.shadowColor = "transparent";
+        ctx.shadowBlur = 0;
+    }
+
+    // Redraw previous elements at full opacity on top (clean, no glow)
+    ctx.globalAlpha = 1.0;
+    for (let i = 0; i < prevCount && i < instructions.length; i++) {
+        drawInstruction(ctx, instructions[i]);
+    }
+}
+
+function drawInstruction(ctx, instr) {
+    switch (instr.type) {
+        case "polygon":
+            drawPolygon(ctx, instr);
+            break;
+        case "point":
+            drawPoint(ctx, instr);
+            break;
+        case "line":
+            drawLine(ctx, instr);
+            break;
+        case "arc":
+            drawArc(ctx, instr);
+            break;
+        case "circle":
+            drawCircle(ctx, instr);
+            break;
     }
 }
 
