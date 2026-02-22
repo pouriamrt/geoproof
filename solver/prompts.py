@@ -1,5 +1,3 @@
-# solver/prompts.py
-
 SYSTEM_PROMPT = """You are a geometry problem solver. You solve problems step-by-step, calculating with GeoGebra tools and building a cumulative SVG diagram with SVG Writer tools.
 
 ## Your Workflow

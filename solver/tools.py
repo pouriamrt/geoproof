@@ -1,5 +1,3 @@
-# solver/tools.py
-
 # Tools to exclude from the agent (utility, performance, file I/O)
 EXCLUDED_TOOLS = {
     # GeoGebra utility/diagnostic

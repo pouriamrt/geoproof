@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from solver.mcp_client import MCPClientManager
 from solver.agent import GeometrySolver
 
-load_dotenv()
+load_dotenv(override=True)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
