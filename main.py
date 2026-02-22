@@ -63,10 +63,12 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # Shutdown: close MCP connections
+    # Shutdown: close MCP connections with timeout to prevent hang on Ctrl+C
     for ts in toolsets:
         try:
-            await ts.close()
+            await asyncio.wait_for(ts.close(), timeout=5.0)
+        except asyncio.TimeoutError:
+            logger.warning("Toolset close timed out, forcing shutdown.")
         except Exception as e:
             logger.warning(f"Error closing toolset: {e}")
     toolsets.clear()
@@ -118,5 +120,14 @@ async def solve(q: str = Query(..., max_length=2000)):
 
 
 if __name__ == "__main__":
+    import signal
     import uvicorn
+
+    # Force exit on second Ctrl+C if graceful shutdown hangs
+    def _force_exit(*_):
+        import os
+        os._exit(1)
+
+    signal.signal(signal.SIGBREAK, _force_exit)
+
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
