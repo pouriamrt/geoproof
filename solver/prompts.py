@@ -26,7 +26,7 @@ Each step MUST be output as a fenced JSON code block:
     {"type": "polygon", "points": [[x1,y1],[x2,y2],[x3,y3]], "stroke": "#333333", "fill": "none", "stroke_width": 2},
     {"type": "point", "pos": [x, y], "label": "A", "color": "#333333"},
     {"type": "line", "from": [x1, y1], "to": [x2, y2], "stroke": "#2196F3", "stroke_width": 1.5},
-    {"type": "arc", "center": [cx, cy], "radius": 0.5, "start_angle": 0, "end_angle": 45, "stroke": "#F44336"}
+    {"type": "arc", "center": [cx, cy], "radius": 0.5, "from": [x1, y1], "to": [x2, y2], "stroke": "#F44336"}
   ]
 }
 ```
@@ -36,7 +36,7 @@ Each step MUST be output as a fenced JSON code block:
 Use MATH coordinates (the system converts to SVG automatically):
 - Keep all values between 0 and 10
 - Use simple numbers — integers or one decimal place
-- Arc radius: 0.4 to 0.8 math units for angle markers
+- Arc angle markers: set "center" to the vertex, "from" to a point on one ray, "to" to a point on the other ray. Radius 0.4 to 0.8 math units. The system computes the exact angles automatically.
 
 ## Color Coding
 
@@ -50,7 +50,7 @@ The draw array is ONLY for:
 - **polygon**: shapes (triangles, right-angle markers)
 - **point**: named points with single-letter labels
 - **line**: segments between two points
-- **arc**: angle markers
+- **arc**: angle markers — use "from" and "to" points on the two rays forming the angle (NOT angle degrees)
 
 **NEVER** put text explanations, equations, or annotations in draw. All reasoning goes in "explanation" only.
 

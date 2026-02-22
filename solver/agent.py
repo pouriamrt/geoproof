@@ -1,3 +1,4 @@
+import math
 import re
 import json
 import logging
@@ -98,8 +99,55 @@ def _math_to_svg(x: float, y: float, layout: dict) -> tuple[float, float]:
     return (round(svg_x, 1), round(svg_y, 1))
 
 
+def _resolve_arc_angles(instr: dict) -> dict:
+    """Compute arc start/end angles in canvas convention from point references.
+
+    The solver outputs arcs as:
+      {"type": "arc", "center": [cx,cy], "from": [x1,y1], "to": [x2,y2], ...}
+
+    We compute the angles of the two rays (center→from, center→to) using atan2,
+    then output start_angle/end_angle in canvas degrees (Y-down, CW-positive).
+    Falls back to raw start_angle/end_angle if from/to aren't provided.
+    """
+    c = dict(instr)
+    center = c.get("center", [0, 0])
+    cx, cy = center
+
+    from_pt = c.get("from")
+    to_pt = c.get("to")
+
+    if from_pt and to_pt:
+        # Compute angles in math convention (Y-up, CCW from +X)
+        angle_from = math.atan2(from_pt[1] - cy, from_pt[0] - cx)
+        angle_to = math.atan2(to_pt[1] - cy, to_pt[0] - cx)
+
+        # Convert to canvas convention: negate for Y-flip
+        canvas_from = -angle_from
+        canvas_to = -angle_to
+
+        # Ensure we sweep the short arc (< 180 degrees) clockwise
+        sweep = (canvas_to - canvas_from) % (2 * math.pi)
+        if sweep > math.pi:
+            # Swap to get the short arc
+            canvas_from, canvas_to = canvas_to, canvas_from
+
+        c["start_angle"] = round(math.degrees(canvas_from), 1)
+        c["end_angle"] = round(math.degrees(canvas_to), 1)
+        # Clean up point references (frontend doesn't need them)
+        c.pop("from", None)
+        c.pop("to", None)
+    elif "start_angle" in c and "end_angle" in c:
+        # Legacy fallback: convert raw math angles to canvas convention
+        start = c["start_angle"]
+        end = c["end_angle"]
+        c["start_angle"] = round(-end, 1)
+        c["end_angle"] = round(-start, 1)
+
+    return c
+
+
 def _convert_instructions_to_svg(instructions: list[dict], layout: dict) -> list[dict]:
-    """Convert all math coordinates in draw instructions to SVG coordinates."""
+    """Convert all math coordinates in draw instructions to pixel coordinates."""
     converted = []
     for instr in instructions:
         c = dict(instr)  # shallow copy
@@ -116,7 +164,13 @@ def _convert_instructions_to_svg(instructions: list[dict], layout: dict) -> list
             to = c.get("to", [0, 0])
             c["from"] = list(_math_to_svg(f[0], f[1], layout))
             c["to"] = list(_math_to_svg(to[0], to[1], layout))
-        elif t in ("arc", "circle"):
+        elif t == "arc":
+            # Compute angles from point references BEFORE converting coords
+            c = _resolve_arc_angles(c)
+            center = c.get("center", [0, 0])
+            c["center"] = list(_math_to_svg(center[0], center[1], layout))
+            c["radius"] = round(c.get("radius", 0) * SCALE, 1)
+        elif t == "circle":
             center = c.get("center", [0, 0])
             c["center"] = list(_math_to_svg(center[0], center[1], layout))
             c["radius"] = round(c.get("radius", 0) * SCALE, 1)

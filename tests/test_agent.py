@@ -1,4 +1,5 @@
 # tests/test_agent.py
+import math
 import json
 import pytest
 from solver.agent import (
@@ -7,6 +8,7 @@ from solver.agent import (
     _compute_layout,
     _math_to_svg,
     _convert_instructions_to_svg,
+    _resolve_arc_angles,
 )
 
 
@@ -123,5 +125,37 @@ def test_convert_instructions_flips_y():
     converted = _convert_instructions_to_svg(instructions, layout)
     # B (y=5) should have smaller SVG y than A (y=0)
     assert converted[1]["pos"][1] < converted[0]["pos"][1]
+
+
+def test_resolve_arc_angles_from_points():
+    """Arc angles computed from from/to points should match geometry."""
+    # Arc at origin, from point on +X axis to point on +Y axis
+    # In math: from=0°, to=90° → in canvas (Y-flipped): from=0°, to=-90°
+    instr = {
+        "type": "arc", "center": [0, 0], "radius": 0.5,
+        "from": [1, 0], "to": [0, 1], "stroke": "#F44336",
+    }
+    result = _resolve_arc_angles(instr)
+    # Should have computed angles, no from/to keys
+    assert "from" not in result
+    assert "to" not in result
+    assert "start_angle" in result
+    assert "end_angle" in result
+    # The sweep should be ~90 degrees (short arc)
+    sweep = abs(result["end_angle"] - result["start_angle"])
+    assert 85 < sweep < 95
+
+
+def test_resolve_arc_angles_always_short_arc():
+    """Arc should always take the short path (< 180 degrees)."""
+    # Arc at origin, from +Y to -Y (two possible arcs: 180° each way)
+    # Going via +X axis should be the short one picked
+    instr = {
+        "type": "arc", "center": [0, 0], "radius": 0.5,
+        "from": [1, 0], "to": [-1, 0], "stroke": "#F44336",
+    }
+    result = _resolve_arc_angles(instr)
+    sweep = abs(result["end_angle"] - result["start_angle"])
+    assert sweep <= 181  # Should be ~180, not ~360
 
 

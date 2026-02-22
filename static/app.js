@@ -306,12 +306,12 @@ function drawLine(ctx, instr) {
 function drawArc(ctx, instr) {
     const [cx, cy] = instr.center || [0, 0];
     const r = instr.radius || 20;
-    // Angles from solver are in degrees; canvas needs radians.
-    // Y-axis is flipped in pixel coords, so negate angles and swap start/end.
+    // Angles arrive pre-converted to canvas convention (degrees) from the backend.
+    // Convert to radians and draw clockwise (canvas default).
     const startDeg = instr.start_angle || 0;
     const endDeg = instr.end_angle || 360;
-    const startRad = -endDeg * Math.PI / 180;
-    const endRad = -startDeg * Math.PI / 180;
+    const startRad = startDeg * Math.PI / 180;
+    const endRad = endDeg * Math.PI / 180;
 
     ctx.beginPath();
     ctx.arc(cx, cy, r, startRad, endRad);
