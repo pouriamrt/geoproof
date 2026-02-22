@@ -7,7 +7,9 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Query
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from solver.mcp_client import MCPClientManager
+from mcp import StdioServerParameters
+from google.adk.tools.mcp_tool import McpToolset
+from solver.tools import exclude_tool_filter
 from solver.agent import GeometrySolver
 
 load_dotenv(override=True)
@@ -18,8 +20,8 @@ logger = logging.getLogger(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Global state
-mcp_manager: MCPClientManager | None = None
 solver: GeometrySolver | None = None
+toolsets: list[McpToolset] = []
 _solve_lock = asyncio.Lock()
 
 SVGWRITER_PATH = os.environ.get(
@@ -27,26 +29,47 @@ SVGWRITER_PATH = os.environ.get(
     os.path.join(BASE_DIR, "..", "svgwriter-mcp"),
 )
 
+MODEL_NAME = os.environ.get("MODEL_NAME", "openai/gpt-5.2")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global mcp_manager, solver
+    global solver, toolsets
 
-    # Start MCP servers
-    mcp_manager = MCPClientManager()
     try:
-        await mcp_manager.connect(svgwriter_path=SVGWRITER_PATH)
-        solver = GeometrySolver(mcp_manager)
-        logger.info("MCP servers connected, solver ready.")
+        geogebra_toolset = McpToolset(
+            connection_params=StdioServerParameters(
+                command="npx",
+                args=["@gebrai/gebrai"],
+            ),
+            tool_filter=exclude_tool_filter,
+        )
+
+        svgwriter_toolset = McpToolset(
+            connection_params=StdioServerParameters(
+                command="uv",
+                args=["run", "python", os.path.join(SVGWRITER_PATH, "main.py")],
+                cwd=SVGWRITER_PATH,
+            ),
+            tool_filter=exclude_tool_filter,
+        )
+
+        toolsets = [geogebra_toolset, svgwriter_toolset]
+        solver = GeometrySolver(toolsets=toolsets, model=MODEL_NAME)
+        logger.info("MCP toolsets configured, solver ready (model=%s).", MODEL_NAME)
     except Exception as e:
-        logger.error(f"Failed to connect MCP servers: {e}")
+        logger.error(f"Failed to configure MCP toolsets: {e}")
         logger.info("Running in degraded mode (no MCP).")
 
     yield
 
-    # Shutdown
-    if mcp_manager:
-        await mcp_manager.cleanup()
+    # Shutdown: close MCP connections
+    for ts in toolsets:
+        try:
+            await ts.close()
+        except Exception as e:
+            logger.warning(f"Error closing toolset: {e}")
+    toolsets.clear()
 
 
 app = FastAPI(title="Visual Math Solver", lifespan=lifespan)
@@ -59,7 +82,8 @@ app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), na
 async def health():
     return {
         "status": "ok",
-        "mcp_connected": mcp_manager is not None and mcp_manager.geogebra_session is not None,
+        "solver_available": solver is not None,
+        "model": MODEL_NAME,
     }
 
 
@@ -74,7 +98,7 @@ async def solve(q: str = Query(..., max_length=2000)):
     """SSE endpoint: streams step-by-step solution events."""
     if solver is None:
         async def error_stream():
-            yield f"data: {json.dumps({'type': 'error', 'message': 'Solver not available. MCP servers failed to connect.'})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'message': 'Solver not available. MCP toolsets failed to configure.'})}\n\n"
         return StreamingResponse(error_stream(), media_type="text/event-stream")
 
     async def event_stream():

@@ -1,11 +1,11 @@
 # Visual Math Solver
 
-A web-based geometry problem solver that breaks problems into step-by-step solutions with cumulative SVG visualizations. Uses Claude as the reasoning engine, GeoGebra MCP for mathematical calculations, and SVG Writer MCP for diagram rendering.
+A web-based geometry problem solver that breaks problems into step-by-step solutions with cumulative SVG visualizations. Uses Google ADK with LiteLLM for provider-agnostic LLM support, GeoGebra MCP for mathematical calculations, and SVG Writer MCP for diagram rendering.
 
 ## How it works
 
 1. You enter a geometry question (e.g., "Find the area of a triangle with vertices at (0,0), (4,0), and (0,3)")
-2. Claude reasons through the problem step-by-step
+2. The LLM reasons through the problem step-by-step
 3. For each step, it calls GeoGebra MCP tools for calculations and SVG Writer MCP tools to draw the diagram
 4. Steps stream to a two-panel web UI: explanations on the left, live SVG visualization on the right
 5. Click any step to see the diagram at that point in the solution
@@ -14,7 +14,7 @@ A web-based geometry problem solver that breaks problems into step-by-step solut
 
 - Python >= 3.13 with [uv](https://docs.astral.sh/uv/)
 - Node.js >= 18 (for GeoGebra MCP via npx)
-- An [Anthropic API key](https://console.anthropic.com/)
+- An API key for your chosen LLM provider (OpenAI, Anthropic, etc.)
 
 ## Setup
 
@@ -28,9 +28,9 @@ cd svgwriter-mcp && uv sync && cd ..
 cd visual-math-solver
 uv sync
 
-# Set your API key
+# Configure your model and API key
 cp .env.example .env
-# Edit .env and add your ANTHROPIC_API_KEY
+# Edit .env — set MODEL_NAME and the corresponding API key
 ```
 
 ## Run
@@ -46,7 +46,7 @@ Open [http://localhost:8000](http://localhost:8000) in your browser.
 ```
 Browser (Web UI)  ──SSE──>  FastAPI Backend
                               │
-                        Claude Agent (Anthropic SDK, tool_use)
+                        Google ADK Agent (LiteLLM → any LLM provider)
                            /              \
                     GeoGebra MCP       SVG Writer MCP
                     (npx subprocess)   (uv subprocess)
@@ -57,11 +57,10 @@ Browser (Web UI)  ──SSE──>  FastAPI Backend
 
 ```
 visual-math-solver/
-├── main.py              # FastAPI app, SSE /solve endpoint
+├── main.py              # FastAPI app, SSE /solve endpoint, McpToolset setup
 ├── solver/
-│   ├── agent.py         # Claude agent with tool orchestration
-│   ├── mcp_client.py    # Dual MCP server connections + tool routing
-│   ├── tools.py         # Tool filtering (curates MCP tools for the agent)
+│   ├── agent.py         # ADK agent with InMemoryRunner event streaming
+│   ├── tools.py         # Tool filtering (exclude_tool_filter predicate)
 │   └── prompts.py       # System prompt for geometry solving
 ├── static/
 │   ├── index.html       # Two-panel web UI
@@ -74,5 +73,7 @@ visual-math-solver/
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `ANTHROPIC_API_KEY` | Yes | Your Anthropic API key |
+| `MODEL_NAME` | No | LiteLLM model string (default: `openai/gpt-4o`). Examples: `anthropic/claude-sonnet-4-20250514`, `groq/llama3-70b-8192` |
+| `OPENAI_API_KEY` | If using OpenAI | Your OpenAI API key |
+| `ANTHROPIC_API_KEY` | If using Anthropic | Your Anthropic API key |
 | `SVGWRITER_MCP_PATH` | No | Path to svgwriter-mcp (defaults to `../svgwriter-mcp`) |

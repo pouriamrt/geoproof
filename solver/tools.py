@@ -1,3 +1,5 @@
+# solver/tools.py
+
 # Tools to exclude from the agent (utility, performance, file I/O)
 EXCLUDED_TOOLS = {
     # GeoGebra utility/diagnostic
@@ -30,6 +32,6 @@ EXCLUDED_TOOLS = {
 }
 
 
-def filter_tools_for_agent(tools: list[dict]) -> list[dict]:
-    """Filter tool list to only include tools useful for geometry solving."""
-    return [t for t in tools if t["name"] not in EXCLUDED_TOOLS]
+def exclude_tool_filter(tool, readonly_context=None) -> bool:
+    """ToolPredicate: returns True for tools that should be kept."""
+    return tool.name not in EXCLUDED_TOOLS

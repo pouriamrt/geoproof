@@ -2,9 +2,13 @@ import re
 import json
 import logging
 from typing import AsyncGenerator
-from anthropic import AsyncAnthropic
-from solver.mcp_client import MCPClientManager
-from solver.tools import filter_tools_for_agent
+
+from google.adk.agents import LlmAgent
+from google.adk.models.lite_llm import LiteLlm
+from google.adk.runners import InMemoryRunner
+from google.adk.tools.mcp_tool import McpToolset
+from google.genai import types
+
 from solver.prompts import SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -20,12 +24,11 @@ def parse_steps_from_text(text: str) -> list[str]:
 
 
 class GeometrySolver:
-    """Claude-powered geometry solver using MCP tools."""
+    """LLM-powered geometry solver using Google ADK with LiteLLM."""
 
-    def __init__(self, mcp: MCPClientManager, model: str = "claude-sonnet-4-20250514"):
-        self.mcp = mcp
+    def __init__(self, toolsets: list[McpToolset], model: str = "openai/gpt-4o"):
+        self.toolsets = toolsets
         self.model = model
-        self.client = AsyncAnthropic()
 
     async def solve(self, question: str) -> AsyncGenerator[dict, None]:
         """
@@ -36,99 +39,78 @@ class GeometrySolver:
           {"type": "error", "message": str}
           {"type": "done"}
         """
-        tools = filter_tools_for_agent(self.mcp.get_cached_tools())
+        agent = LlmAgent(
+            model=LiteLlm(model=self.model),
+            name="geometry_solver",
+            description="Solves geometry problems step-by-step with diagrams.",
+            instruction=SYSTEM_PROMPT,
+            tools=list(self.toolsets),
+        )
 
-        messages = [{"role": "user", "content": question}]
+        runner = InMemoryRunner(agent=agent, app_name="visual_math_solver")
+        session = await runner.session_service.create_session(
+            app_name="visual_math_solver", user_id="user",
+        )
+
+        user_message = types.Content(
+            role="user",
+            parts=[types.Part(text=question)],
+        )
+
         step_number = 0
         current_svg = None
 
         try:
-            for _iteration in range(MAX_ITERATIONS):
-                response = await self.client.messages.create(
-                    model=self.model,
-                    max_tokens=4096,
-                    system=SYSTEM_PROMPT,
-                    messages=messages,
-                    tools=tools,
-                )
+            async for event in runner.run_async(
+                user_id="user",
+                session_id=session.id,
+                new_message=user_message,
+            ):
+                # Skip tool call/response events — we only care about text
+                if event.get_function_calls() or event.get_function_responses():
+                    # Check function responses for SVG state updates
+                    for resp in event.get_function_responses() or []:
+                        if resp.name == "get_svg_string":
+                            try:
+                                parsed = json.loads(
+                                    resp.response
+                                    if isinstance(resp.response, str)
+                                    else json.dumps(resp.response)
+                                )
+                                if parsed.get("status") == "ok":
+                                    current_svg = parsed.get("svg")
+                            except (json.JSONDecodeError, AttributeError, TypeError):
+                                pass
+                    continue
 
-                # Handle truncated responses
-                if response.stop_reason == "max_tokens":
-                    logger.warning("Claude response truncated (max_tokens).")
-                    # Still process any text that was generated
-                    for block in response.content:
-                        if block.type == "text" and block.text.strip():
+                # Skip partial streaming chunks
+                if event.partial:
+                    continue
+
+                # Extract text from the event
+                if event.content and event.content.parts:
+                    text_parts = []
+                    for part in event.content.parts:
+                        if part.text and not part.thought:
+                            text_parts.append(part.text)
+
+                    if text_parts:
+                        full_text = "\n".join(text_parts)
+                        steps = parse_steps_from_text(full_text)
+
+                        for step_text in steps:
                             step_number += 1
                             yield {
                                 "type": "step",
                                 "step_number": step_number,
-                                "text": block.text + "\n\n(Response truncated due to length.)",
+                                "text": step_text,
                                 "svg": current_svg,
                             }
-                    break
-
-                # Process response content
-                assistant_content = response.content
-                tool_results = []
-                text_parts = []
-
-                for block in assistant_content:
-                    if block.type == "text":
-                        text_parts.append(block.text)
-
-                    elif block.type == "tool_use":
-                        tool_name = block.name
-                        tool_args = block.input
-                        logger.info(f"Tool call: {tool_name}({json.dumps(tool_args)[:200]})")
-
-                        result_text = await self.mcp.call_tool(tool_name, tool_args)
-
-                        # Track SVG state
-                        if tool_name == "get_svg_string":
-                            try:
-                                parsed = json.loads(result_text)
-                                if parsed.get("status") == "ok":
-                                    current_svg = parsed.get("svg")
-                            except (json.JSONDecodeError, AttributeError):
-                                pass
-
-                        tool_results.append({
-                            "type": "tool_result",
-                            "tool_use_id": block.id,
-                            "content": result_text,
-                        })
-
-                # Emit steps from text
-                if text_parts:
-                    full_text = "\n".join(text_parts)
-                    steps = parse_steps_from_text(full_text)
-
-                    for step_text in steps:
-                        step_number += 1
-                        yield {
-                            "type": "step",
-                            "step_number": step_number,
-                            "text": step_text,
-                            "svg": current_svg,
-                        }
-
-                if response.stop_reason == "end_turn":
-                    break
-
-                # Continue the conversation with tool results
-                if tool_results:
-                    messages.append({
-                        "role": "assistant",
-                        "content": [block.model_dump() for block in assistant_content],
-                    })
-                    messages.append({"role": "user", "content": tool_results})
-                else:
-                    break
-            else:
-                yield {"type": "error", "message": "Solution exceeded maximum iterations."}
 
         except Exception as e:
             logger.exception("Agent error")
             yield {"type": "error", "message": str(e)}
+        finally:
+            await runner.close()
 
         yield {"type": "done"}
