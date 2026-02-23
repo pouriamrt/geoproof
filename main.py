@@ -26,6 +26,11 @@ _solve_lock = asyncio.Lock()
 
 MODEL_NAME = os.environ.get("MODEL_NAME", "openai/gpt-5.2")
 
+# Rate limiting: bypass when APP_ENV=dev
+APP_ENV = os.environ.get("APP_ENV", "").lower()
+MAX_SOLVES = 5
+_solve_count = 0
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -96,13 +101,31 @@ async def index():
         return HTMLResponse(content=f.read())
 
 
+@app.get("/remaining")
+async def remaining():
+    """Return how many solve requests are left (or -1 for unlimited in dev mode)."""
+    if APP_ENV == "dev":
+        return {"remaining": -1, "limit": -1, "dev": True}
+    return {"remaining": max(0, MAX_SOLVES - _solve_count), "limit": MAX_SOLVES, "dev": False}
+
+
 @app.get("/solve")
 async def solve(q: str = Query(..., max_length=2000)):
     """SSE endpoint: streams step-by-step solution events."""
+    global _solve_count
+
+    # Rate limit check (skip in dev mode)
+    if APP_ENV != "dev" and _solve_count >= MAX_SOLVES:
+        async def limit_stream():
+            yield f"data: {json.dumps({'type': 'error', 'message': f'Usage limit reached ({MAX_SOLVES} solves). Set APP_ENV=dev to remove the limit.'})}\n\n"
+        return StreamingResponse(limit_stream(), media_type="text/event-stream")
+
     if solver is None:
         async def error_stream():
             yield f"data: {json.dumps({'type': 'error', 'message': 'Solver not available. MCP toolsets failed to configure.'})}\n\n"
         return StreamingResponse(error_stream(), media_type="text/event-stream")
+
+    _solve_count += 1
 
     async def event_stream():
         async with _solve_lock:

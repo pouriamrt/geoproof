@@ -7,6 +7,9 @@ let pendingSteps = [];
 let revealTimer = null;
 const STEP_REVEAL_DELAY = 1500; // ms between step reveals
 
+// Rate limit tracking
+let remainingUses = null; // null = unknown, -1 = unlimited (dev mode)
+
 function setStatus(text, type = "") {
     const bar = document.getElementById("status-bar");
     bar.textContent = text;
@@ -75,6 +78,9 @@ function submitQuestion() {
         }
         finish();
     };
+
+    // Update remaining count after request is sent
+    fetchRemaining();
 }
 
 function enqueueStep(data) {
@@ -342,8 +348,46 @@ function finish() {
         eventSource = null;
     }
     const btn = document.getElementById("solve-btn");
-    btn.disabled = false;
-    btn.textContent = "Solve";
+    solving = false;
+
+    // Re-check limit before re-enabling
+    fetchRemaining().then(() => {
+        if (remainingUses === 0) {
+            btn.disabled = true;
+            btn.textContent = "Limit reached";
+        } else {
+            btn.disabled = false;
+            btn.textContent = "Solve";
+        }
+    });
+}
+
+// Rate limit helpers
+async function fetchRemaining() {
+    try {
+        const res = await fetch("/remaining");
+        const data = await res.json();
+        remainingUses = data.remaining;
+        updateRemainingUI();
+    } catch { /* ignore */ }
+}
+
+function updateRemainingUI() {
+    const btn = document.getElementById("solve-btn");
+    const badge = document.getElementById("remaining-badge");
+
+    if (remainingUses === -1) {
+        // Dev mode — no limit
+        badge.textContent = "dev mode";
+        badge.className = "remaining-badge dev";
+    } else if (remainingUses !== null) {
+        badge.textContent = `${remainingUses}/${5} solves left`;
+        badge.className = "remaining-badge" + (remainingUses === 0 ? " exhausted" : "");
+        if (remainingUses === 0 && !solving) {
+            btn.disabled = true;
+            btn.textContent = "Limit reached";
+        }
+    }
 }
 
 // Allow Enter key to submit
@@ -353,4 +397,5 @@ document.addEventListener("DOMContentLoaded", () => {
             submitQuestion();
         }
     });
+    fetchRemaining();
 });

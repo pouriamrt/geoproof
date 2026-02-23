@@ -73,6 +73,23 @@ header h1 {
     cursor: not-allowed;
 }
 
+.remaining-badge {
+    display: flex;
+    align-items: center;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: #666;
+    white-space: nowrap;
+}
+
+.remaining-badge.dev {
+    color: #2e7d32;
+}
+
+.remaining-badge.exhausted {
+    color: #d32f2f;
+}
+
 .workspace {
     display: flex;
     flex: 1;
